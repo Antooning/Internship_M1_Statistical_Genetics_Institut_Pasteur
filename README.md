@@ -1,1 +1,1 @@
-# Internship_M1_Statistical_Genetics_Institut_Pasteur
+# Internship_M1 Statistical_Genetics_Institut_Pasteur
