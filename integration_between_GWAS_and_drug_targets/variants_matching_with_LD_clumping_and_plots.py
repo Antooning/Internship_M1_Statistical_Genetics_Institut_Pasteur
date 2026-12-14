@@ -76,7 +76,9 @@ SCATTER_P_THRESHOLD = None
 SCATTER_SHOW_REGRESSION = True
 SCATTER_FIGURE_WIDTH = 8.3
 SCATTER_AXIS_SIZE = 6.4
-SCATTER_LABEL_FONTSIZE = 8
+SCATTER_LABEL_FONTSIZE = 14
+SCATTER_LEGEND_FONTSIZE = 14
+SCATTER_STATS_FONTSIZE = 15
 METADATA_FONTSIZE = 9
 METADATA_WRAP_WIDTH = 90
 RANDOM_SEED = 42
@@ -571,14 +573,33 @@ def plot_scatterplots(found):
         ax.grid(alpha=0.16)
         ax.set_axisbelow(True)
         ax.spines[["top", "right"]].set_visible(False)
-        legend = ax.legend(loc="upper left", fontsize=8)
+        legend = ax.legend(
+            loc="upper left",
+            fontsize=SCATTER_LEGEND_FONTSIZE,
+            framealpha=0.95,
+            borderpad=0.6,
+            labelspacing=0.5,
+            handlelength=2.5,
+        )
         stats = f"Pearson ρ = {rho:.3f}\np = {p:.3g}" \
             if available else "Pearson ρ: not estimable"
         stats_box = ax.text(
-            0.97, 0.03, f"{stats}\nn = {len(points)}",
-            transform=ax.transAxes, ha="right", va="bottom", fontsize=9,
-            bbox=dict(boxstyle="round", facecolor="white", edgecolor="#cccccc"),
+            0.97, 0.03,
+            f"{stats}\nn = {len(points)}",
+            transform=ax.transAxes,
+            ha="right",
+            va="bottom",
+            fontsize=SCATTER_STATS_FONTSIZE,
+            linespacing=1.3,
+            zorder=7,
+            bbox={
+                "boxstyle": "round,pad=0.5",
+                "facecolor": "white",
+                "edgecolor": "#cccccc",
+                "alpha": 0.95,
+            },
         )
+        
 
         title_y = bottom - 0.9
         fig.text(0.55/width, title_y/height,
