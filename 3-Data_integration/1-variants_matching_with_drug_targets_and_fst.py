@@ -1,3 +1,4 @@
+from itertools import combinations
 from pathlib import Path
 import json
 
@@ -10,7 +11,7 @@ import pandas as pd
 
 
 # =============================================================================
-# CONFIGURATION
+# CONFIGURATION - edit these parameters
 # =============================================================================
 
 # Merged file with all variants and the betas of every ancestry (NA if absent)
@@ -19,7 +20,7 @@ MERGED_FILE = Path("/pasteur/helix/projects/GGS_JASS/WKD_Antonin/test_jass/res_2
 # Directory containing one gnomAD file per gene (e.g. O00519_gnomAD.tsv)
 GENE_DIR = Path("/pasteur/helix/projects/GGS_JASS/WKD_Antonin/MORPH/res/variants_around_pharmaceutical_targets")
 
-# Output directory (table of variants found + summary per gene + barplot)
+# Output directory (tables of variants found + summary per gene + barplot)
 OUTPUT_DIR = Path("/pasteur/helix/projects/GGS_JASS/WKD_Antonin/test_jass/res_290926/output_variants_in_genes_290926")
 
 # Suffix added to every output file name (e.g. date)
@@ -51,6 +52,22 @@ GNOMAD_COLUMNS = GNOMAD_BASE_COLUMNS + GNOMAD_POP_COLUMNS
 # If True, only keep the variants whose alleles (A0/A1) match the gnomAD alleles
 KEEP_ONLY_MATCHING_ALLELES = True
 
+# --- Fst between gnomAD populations
+
+# gnomAD populations used for the Fst (nfe and fin are considered separately).
+# They must all be listed in GNOMAD_POPULATIONS.
+FST_POPULATIONS = ["nfe", "fin", "afr", "amr", "eas"]
+
+# Groups of populations for which a Fst is computed:
+# every pair (nfe_fin, nfe_afr, ...) + one global Fst over all the populations
+FST_GROUPS = {f"{a}_{b}": [a, b] for a, b in combinations(FST_POPULATIONS, 2)}
+FST_GROUPS["global"] = list(FST_POPULATIONS)
+FST_COLUMNS = [f"FST_{name}" for name in FST_GROUPS]
+
+# A variant is used for a Fst only if its MAF is above this threshold
+# in AT LEAST ONE of the populations of the group
+FST_MAF_THRESHOLD = 1e-4
+
 # --- Files per ancestry
 
 # Renaming of the ancestry-specific columns in the per-ancestry files
@@ -61,7 +78,8 @@ ANCESTRY_STAT_RENAME = {"beta": "BETA", "SE": "SE", "Z": "Z", "N_eff": "N_eff"}
 REQUIRED_ANCESTRY_STATS = ["beta", "SE", "Z"]
 
 # gnomAD populations kept in the file of each ancestry
-# (the gnomAD columns of the other populations are removed)
+# (the gnomAD columns of the other populations are removed;
+#  the FST_* columns are always kept, as they compare several populations)
 ANCESTRY_TO_GNOMAD_POPS = {
     "EUR": ["nfe", "fin"],
     "EAS": ["eas"],
@@ -256,15 +274,82 @@ def find_variants_in_gene(merged, gene_variants, gene_name):
 
 
 def order_columns(df):
-    """Put the main columns first, then the gnomAD population columns,
-    then the statistics grouped by type and ancestry."""
+    """
+    Put the main columns first, then the gnomAD population columns, the Fst
+    columns, and the statistics grouped by type and ancestry.
+    """
     main_cols = ["GENE", "GENE_SYMBOL", "rsID", "CHR", "POS", "REF", "ALT", "A0", "A1",
                  "ALLELE_ORIENTATION", "CONSEQUENCE", "GNOMAD_AF"]
     stat_cols = [f"{stat}_{anc}" for stat in STAT_PREFIXES for anc in ANCESTRIES]
 
-    ordered = [c for c in main_cols + GNOMAD_POP_COLUMNS + stat_cols if c in df.columns]
+    ordered = [c for c in main_cols + GNOMAD_POP_COLUMNS + FST_COLUMNS + stat_cols
+               if c in df.columns]
     remaining = [c for c in df.columns if c not in ordered]
     return df[ordered + remaining]
+
+
+# =============================================================================
+# FUNCTIONS: FST
+# =============================================================================
+
+def check_fst_populations():
+    """Stop if a population used for the Fst is not among the gnomAD populations read."""
+    unknown = set(FST_POPULATIONS) - set(GNOMAD_POPULATIONS)
+    if unknown:
+        raise ValueError(f"FST_POPULATIONS contains populations that are not in "
+                         f"GNOMAD_POPULATIONS: {sorted(unknown)}")
+
+
+def population_frequencies(df):
+    """
+    Frequency of the ALT allele in each population (AC / AN).
+    NA if AN = 0 or missing. One column per population.
+    """
+    freqs = {}
+    for pop in FST_POPULATIONS:
+        ac = pd.to_numeric(df[f"{pop}_allele_count"], errors="coerce").astype(float)
+        an = pd.to_numeric(df[f"{pop}_allele_number"], errors="coerce").astype(float)
+        freqs[pop] = (ac / an).where(an > 0)
+    return pd.DataFrame(freqs, index=df.index)
+
+
+def fst_one_group(freqs, pops):
+    """
+    Wright's Fst of each variant for a group of populations, each population
+    having the same weight (no sample-size weighting):
+        Fst = (HT - HS) / HT
+    NA if a frequency is missing in the group, or if the MAF is not above
+    FST_MAF_THRESHOLD in at least one population of the group.
+    """
+    p = freqs[pops]
+
+    p_bar = p.mean(axis=1)
+    h_t = 2 * p_bar * (1 - p_bar)
+    h_s = (2 * p * (1 - p)).mean(axis=1)
+
+    maf = np.minimum(p, 1 - p)
+    valid = (
+        p.notna().all(axis=1)
+        & (maf > FST_MAF_THRESHOLD).any(axis=1)
+        & (h_t > 0)
+    )
+    return ((h_t - h_s) / h_t).where(valid)
+
+
+def add_fst_columns(results):
+    """Add one column FST_<group> per group of populations (computed from the gnomAD AC and AN)."""
+    freqs = population_frequencies(results)
+    for name, pops in FST_GROUPS.items():
+        results[f"FST_{name}"] = fst_one_group(freqs, pops)
+
+    print("[INFO] Number of variants with a Fst per comparison:")
+    print(results[FST_COLUMNS].notna().sum().to_string())
+    return results
+
+
+# =============================================================================
+# FUNCTIONS: FILES PER ANCESTRY
+# =============================================================================
 
 def gnomad_columns_to_drop(anc):
     """
@@ -291,6 +376,7 @@ def split_by_ancestry(results, output_dir, tag):
     the REQUIRED_ANCESTRY_STATS in this ancestry. The ancestry-specific columns are
     renamed (beta_AFR -> BETA, ...), the columns of the other ancestries are removed,
     and only the gnomAD populations associated with the ancestry are kept.
+    The FST_* columns are kept in every file.
     """
     for anc in ANCESTRIES:
         required = [f"{stat}_{anc}" for stat in REQUIRED_ANCESTRY_STATS]
@@ -423,6 +509,7 @@ def plot_variants_per_chromosome(summary, path_base):
 
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    check_fst_populations()
 
     # 1. Variants and betas of all ancestries from the merged file
     merged = load_merged(MERGED_FILE)
@@ -463,9 +550,10 @@ def main():
         if not hits.empty:
             all_hits.append(hits)
 
-    # 4. Table of all the variants found (one row per gene x variant)
+    # 4. Table of all the variants found (one row per gene x variant), with the Fst
     if all_hits:
         results = pd.concat(all_hits, ignore_index=True)
+        results = add_fst_columns(results)
         results = order_columns(results).sort_values(["GENE", "POS"])
     else:
         print("[WARNING] No variant of the merged file was found in the gene files.")

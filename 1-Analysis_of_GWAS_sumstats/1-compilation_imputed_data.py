@@ -2,7 +2,9 @@ from pathlib import Path
 import re
 
 import pandas as pd
-
+#==============================================================================
+#ONLY USE THIS SCRIPT FOR JASS RESULTS THAT HAVE BEEN IMPUTED
+#==============================================================================
 
 # =============================================================================
 # CONFIGURATION - edit these parameters
