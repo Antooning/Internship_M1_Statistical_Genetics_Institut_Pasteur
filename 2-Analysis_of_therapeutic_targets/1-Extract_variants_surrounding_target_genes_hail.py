@@ -15,6 +15,7 @@ import pandas as pd
 INPUT_TSV = Path("/path/to/targets.tsv")
 
 # gnomAD Hail table (sites table, GRCh38)
+#Can be downloaded from https://gnomad.broadinstitute.org/data#v4
 HAIL_TABLE = "/path/to/gnomad.sites.ht"
 
 # Output directory: one file per protein (<protein_ID>_gnomAD.tsv)
