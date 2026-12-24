@@ -1,4 +1,4 @@
-# Identification of heterogenic variants surround target genes
+# Identification of heterogenic variants surrounding target genes
 
 This repository compiles all the scripts made for my Master's internship at the Statistical Genetics unit of Institut Pasteur. 
 
